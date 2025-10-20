@@ -14,8 +14,8 @@ pub struct LocalInputFile {
 }
 
 impl LocalInputFile {
-    pub fn new(location: impl AsRef<str>) -> LocalInputFile {
-        LocalInputFile {
+    pub fn new(location: impl AsRef<str>) -> Self {
+        Self {
             location: location.as_ref().to_string(),
             length: OnceLock::new(),
         }
@@ -78,8 +78,8 @@ pub struct LocalOutputFile {
 }
 
 impl LocalOutputFile {
-    pub fn new(location: impl AsRef<str>) -> LocalOutputFile {
-        LocalOutputFile {
+    pub fn new(location: impl AsRef<str>) -> Self {
+        Self {
             location: location.as_ref().to_string(),
         }
     }
@@ -131,7 +131,7 @@ impl AsyncOutputFile for LocalOutputFile {
 pub struct LocalFileIO {}
 
 impl LocalFileIO {
-    pub fn new() -> Arc<dyn FileIO> {
+    pub fn new() -> Arc<Self> {
         Arc::new(LocalFileIO {})
     }
 }
