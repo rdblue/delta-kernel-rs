@@ -1,5 +1,6 @@
 use async_trait::async_trait;
-use std::io::{Read, Seek, Write};
+use bytes::{Bytes, BytesMut};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use tokio::io::{AsyncRead, AsyncSeek, AsyncWrite};
 
 pub mod local;
@@ -101,3 +102,36 @@ pub trait AsyncReadAndSeek: AsyncRead + AsyncSeek {}
 
 /// Default implementation of the marker trait so all AsyncRead + AsyncSync implement it
 impl<T: AsyncRead + AsyncSeek> AsyncReadAndSeek for T {}
+
+/// [ChunkReader] is needed to read files using Parquet's non-async API.
+///
+/// [ChunkReader] is expected to return a new owned stream for each call to
+/// [`ChunkReader::get_read`], so implementing it for dyn [InputFile] makes the most sense because
+/// input files are used to create new, independent streams. However, the Arrow/Parquet library
+/// implements the trait for streams like [File] instead. That implementation uses
+/// [`File::try_clone`]. That approach mutates state across all cloned instances, but reuses the
+/// underlying file handle. To reuse open streams, [FileIO] and [InputFile] implementations should
+/// provide a wrapper that implements this instead of relying on this generic impl.
+impl crate::parquet::file::reader::ChunkReader for Box<dyn InputFile> {
+    type T = BufReader<Box<dyn ReadAndSeek + Send>>;
+
+    fn get_read(&self, start: u64) -> crate::parquet::errors::Result<Self::T> {
+        let mut new_stream = self.new_stream()?;
+        new_stream.seek(SeekFrom::Start(start))?;
+        Ok(BufReader::new(new_stream))
+    }
+
+    fn get_bytes(&self, start: u64, length: usize) -> crate::parquet::errors::Result<Bytes> {
+        let reader = &mut self.get_read(start)?;
+        let mut buffer = BytesMut::zeroed(length);
+        reader.read_exact(buffer.as_mut())?;
+        Ok(buffer.freeze())
+    }
+}
+
+impl crate::parquet::file::reader::Length for Box<dyn InputFile> {
+    fn len(&self) -> u64 {
+        // match the behavior of impl Length for std::fs::File
+        self.length().unwrap_or(0u64)
+    }
+}

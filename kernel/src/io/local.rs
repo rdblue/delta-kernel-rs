@@ -185,10 +185,12 @@ impl Default for Box<dyn FileIO> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use delta_kernel::arrow::array::{Int64Array, RecordBatch, StringArray};
-    use delta_kernel::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
-    use delta_kernel::parquet::arrow::{AsyncArrowWriter, ParquetRecordBatchStreamBuilder};
-    use delta_kernel::parquet::file::properties::WriterProperties;
+    use crate::arrow::array::{Int64Array, RecordBatch, StringArray};
+    use crate::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+    use crate::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+    use crate::parquet::arrow::ArrowWriter;
+    use crate::parquet::arrow::{AsyncArrowWriter, ParquetRecordBatchStreamBuilder};
+    use crate::parquet::file::properties::WriterProperties;
     use tempfile::TempDir;
 
     #[test]
@@ -256,6 +258,41 @@ mod tests {
             .build()?;
         let row_group = reader.next_row_group().await?.unwrap();
         for next in row_group {
+            assert_eq!(batch, next.unwrap());
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_local_file_io_parquet() -> Result<(), std::io::Error> {
+        // type erase to trait object
+        let file_io: Box<dyn FileIO> = Default::default();
+        let temp = TempDir::new()?;
+
+        let file_path = temp.path().join("local_file.text");
+        let file_path_str = file_path.to_str().unwrap();
+        let output_file = file_io.new_output_file(file_path_str);
+
+        let schema: SchemaRef = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("data", DataType::Utf8, false),
+        ]));
+        let ids = Arc::new(Int64Array::from(vec![1, 2, 3]));
+        let data = Arc::new(StringArray::from(vec!["a", "b", "c"]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![ids, data]).unwrap();
+
+        {
+            let props = WriterProperties::builder().build();
+            let mut writer =
+                ArrowWriter::try_new(output_file.create_or_overwrite()?, schema, Some(props))?;
+            writer.write(&batch)?;
+            writer.close()?;
+        }
+
+        let input = output_file.to_input_file();
+        let reader = ParquetRecordBatchReaderBuilder::try_new(input)?.build()?;
+        for next in reader {
             assert_eq!(batch, next.unwrap());
         }
 
